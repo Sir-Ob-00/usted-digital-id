@@ -85,3 +85,27 @@ The full browser test signs in as the student, displays and refreshes the real Q
 Native camera/FFmpeg, physical devices, trusted deployed HTTPS and campus timings were not exercised; the available canvas camera fixture was used. Docker Compose was not run because Docker was unavailable; the installed MongoDB binary provided the required replica set. The default MongoDB 7.0.24 download was not completed. There is no new production vulnerability-audit result in this run.
 
 Startup commands are unchanged: `npm run setup -- --demo`, `npm run setup -- --admin`, `npm start`, and `npm test`, all from the root. Direct Node entry paths changed to `backend/src/server.js` and `backend/src/db/setup.js`. One Express process still serves both the frontend and `/api`; no build step or frontend server was introduced.
+
+## Torch investigation — 27 November 2026
+
+The public HTML, `/js/verifier.js`, `/js/main.js` and `/styles/style.css` at `https://usted-digital-id.onrender.com/` each returned HTTP 200 and matched repository commit `6bc470c` after newline normalization. The deployed torch was already defined in HTML line 44, shown by the capability check in deployed verifier.js line 109, hidden/reset in lines 33–36, and toggled by the handler in lines 132–139. No deployed revision endpoint was available; this verifies the served assets, not the deployment's complete backend revision. No deployment was changed during this investigation.
+
+The original capability check used truthiness, which mishandles boolean lists such as `[false]`. Capability-read exceptions also stopped scanning, concurrent toggles could overlap, and a pending toggle could restore stale state after Stop camera. The local fix supports legacy boolean `true` and lists containing both `true` and `false`, requires a live track with `applyConstraints`, isolates optional capability failures, serializes toggles, checks reported settings when available, and ignores stale completions after stopping. Stop, scan completion, track end and logout reset the control. The preferred rear-facing camera request remains unchanged.
+
+Added `backend/test/torch.test.js`: Playwright loads the actual frontend and scanner library from Express with stub API responses and canvas camera tracks. Five groups cover supported boolean/list capabilities, mobile visibility, successful on/off constraints, unsupported/missing/throwing capability reads, rejected/ignored constraints, continued scan submission, Stop camera, pending requests, restart, scan completion, ended tracks and logout. This simulates hardware torch behavior; it does not prove a physical LED can be controlled.
+
+Using the same installed MongoDB and Chrome paths documented above:
+
+```powershell
+$env:MONGOMS_SYSTEM_BINARY='C:/Program Files/MongoDB/Server/8.2/bin/mongod.exe'
+$env:MONGOMS_SYSTEM_BINARY_VERSION_CHECK='false'
+$env:MONGOMS_RUNTIME_DOWNLOAD='false'
+$env:BROWSER_TEST='1'
+$env:CAMERA_STREAM_FIXTURE='1'
+$env:CHROMIUM_PATH='C:/Program Files/Google/Chrome/Application/chrome.exe'
+npm.cmd test
+```
+
+Final result: **15 passed, 0 failed, 0 skipped** (10 top-level tests, including 5 nested torch tests), 29.342 seconds. The original three-role real-QR browser test passed. An initial focused torch run exposed a fixture state shared across camera restarts; the fixture now initializes each new track's torch setting separately, and the final full run passed. Historical measurements above remain unchanged.
+
+The reported phone behavior was not reproduced on a physical phone. Confirm the selected live track's `getCapabilities().torch`, `getSettings().facingMode`, `getSettings().torch`, track state and any capability-read errors using Chrome remote inspection while the preview is active. Also capture phone model, OS and Chrome versions, the torch element's hidden/computed-display state and loaded `/js/verifier.js`. A phone flashlight alone does not establish browser torch support. Physical LED toggling, camera selection and real-device HTTPS behavior remain to be verified after deployment.

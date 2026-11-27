@@ -11,6 +11,38 @@ export function verifier() {
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d', { willReadFrequently: true });
   let stream, generation = 0, frame, torchOn = false, closed = false, clearResult;
+  let torchTrack, torchPending = false;
+
+  function resetTorch() {
+    torchTrack = undefined;
+    torchPending = false;
+    torchOn = false;
+    torch.hidden = true;
+    torch.disabled = false;
+    torch.setAttribute('aria-pressed', 'false');
+    torch.textContent = 'Turn on torch';
+  }
+
+  function configureTorch(track) {
+    resetTorch();
+    try {
+      const capability = track.getCapabilities?.()?.torch;
+      // Older implementations expose a boolean; the specification uses a list
+      // of supported values. A toggle needs both on and off to be available.
+      const supported = capability === true ||
+        (Array.isArray(capability) && capability.includes(true) && capability.includes(false));
+      if (track.readyState !== 'live' || !supported || typeof track.applyConstraints !== 'function') return;
+      torchOn = track.getSettings?.()?.torch === true;
+      torchTrack = track;
+      torch.hidden = false;
+      torch.setAttribute('aria-pressed', String(torchOn));
+      torch.textContent = torchOn ? 'Turn off torch' : 'Turn on torch';
+    } catch {
+      // Optional camera capabilities must never prevent QR scanning.
+      resetTorch();
+    }
+  }
+  resetTorch();
   checkpoint.replaceChildren();
   start.disabled = true;
   result.hidden = true;
@@ -30,10 +62,7 @@ export function verifier() {
     video.srcObject = null;
     $('viewfinder').hidden = true;
     stopButton.hidden = true;
-    torch.hidden = true;
-    torchOn = false;
-    torch.setAttribute('aria-pressed', 'false');
-    torch.textContent = 'Turn on torch';
+    resetTorch();
     start.hidden = false;
   }
   async function verify(token) {
@@ -106,7 +135,7 @@ export function verifier() {
       await video.play();
       if (current !== generation || closed) return;
       const track = stream.getVideoTracks()[0];
-      torch.hidden = !track.getCapabilities?.().torch;
+      configureTorch(track);
       track.addEventListener('ended', () => {
         if (current !== generation) return;
         stopCamera();
@@ -130,15 +159,27 @@ export function verifier() {
   };
   stopButton.onclick = () => { stopCamera(); status.textContent = 'Camera stopped.'; };
   torch.onclick = async () => {
-    const track = stream?.getVideoTracks()[0];
-    if (!track) return;
+    const track = torchTrack;
+    const current = generation;
+    if (!track || track.readyState !== 'live' || torchPending) return;
+    const requested = !torchOn;
+    torchPending = true;
+    torch.disabled = true;
     try {
-      await track.applyConstraints({ advanced: [{ torch: !torchOn }] });
-      torchOn = !torchOn;
+      await track.applyConstraints({ advanced: [{ torch: requested }] });
+      if (current !== generation || track !== torchTrack || track.readyState !== 'live' || closed) return;
+      const actual = track.getSettings?.()?.torch;
+      if (typeof actual === 'boolean' && actual !== requested) throw new Error('Torch constraint was not applied.');
+      torchOn = requested;
       torch.setAttribute('aria-pressed', String(torchOn));
       torch.textContent = torchOn ? 'Turn off torch' : 'Turn on torch';
     } catch {
-      status.textContent = 'The camera torch is unavailable.';
+      if (current === generation && track === torchTrack && !closed) status.textContent = 'The camera torch is unavailable.';
+    } finally {
+      if (current === generation && track === torchTrack && !closed) {
+        torchPending = false;
+        torch.disabled = false;
+      }
     }
   };
   return () => {
