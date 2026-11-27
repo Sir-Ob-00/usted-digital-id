@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102b2a">
+  <title>USTED Digital ID</title>
+  <link rel="stylesheet" href="/styles/style.css">
+  <script src="/vendor/jsqr.js" defer></script>
+  <script type="module" src="/js/main.js"></script>
+</head>
+<body>
+  <header><div class="bar"><a href="/" class="brand"><span class="mark" aria-hidden="true">U</span><span>USTED <span class="brand-light">Digital ID</span></span></a><button id="logout" class="outline" hidden>Sign out</button></div></header>
+  <main id="main">
+    <p id="message" role="status" hidden></p>
+    <section id="login" class="narrow" hidden>
+      <div class="intro"><h1>Campus identity</h1><p>University of Skills Training and Entrepreneurial Development</p></div>
+      <form id="login-form" class="panel stack">
+        <h2>Sign in</h2>
+        <label>Username<input name="username" required maxlength="100" autocomplete="username" autocapitalize="none"></label>
+        <label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+        <button>Sign in</button>
+      </form>
+    </section>
+    <section id="student" class="narrow" hidden>
+      <div class="intro"><h1>My digital ID</h1><p>Present the QR code to an authorised staff member.</p></div>
+      <article class="panel stack">
+        <div id="student-details" class="identity"></div>
+        <div id="credential" class="qr-area">
+          <img id="qr" width="320" height="320" alt="Scannable student ID credential" hidden>
+          <p id="countdown" role="timer"></p>
+          <button id="retry-qr" class="secondary" hidden>Try again</button>
+        </div>
+      </article>
+    </section>
+    <section id="verifier" class="narrow" hidden>
+      <div class="intro"><h1>Verify a student ID</h1><p>Check the result and compare the photo with the presenter.</p></div>
+      <div class="panel stack">
+        <label>Checkpoint<select id="checkpoint"></select></label>
+        <div id="viewfinder" hidden><video id="video" playsinline muted aria-label="Camera preview"></video></div>
+        <div class="actions">
+          <button id="start-camera">Start camera</button>
+          <button id="stop-camera" class="secondary" hidden>Stop camera</button>
+          <button id="torch" class="secondary" aria-pressed="false" hidden>Turn on torch</button>
+        </div>
+        <p id="scan-status" role="status"></p>
+        <div id="scan-result" aria-live="polite" hidden></div>
+      </div>
+    </section>
+    <section id="admin" hidden>
+      <div class="intro"><h1>Administration</h1><p>Manage student records, staff access and verification activity.</p></div>
+      <nav aria-label="Administration" class="actions tabs">
+        <button data-tab="students">Students</button><button data-tab="accounts">Accounts</button><button data-tab="logs">Verification logs</button>
+      </nav>
+      <div id="admin-content"></div>
+    </section>
+  </main>
+</body>
+</html>
