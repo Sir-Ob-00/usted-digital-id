@@ -386,3 +386,8 @@ main:has(#admin:not([hidden])) > #message { flex-shrink: 0; width: calc(100% - 2
 .verification-profile-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .35rem .8rem; margin: 1rem 0 0; text-align: left; }
 .verification-profile-fields dt { font-size: .8rem; font-weight: 700; color: var(--burgundy); }
 .verification-profile-fields dd { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .digital-id-brand { align-items: center; gap: .55rem; }
+  .digital-id-brand img { width: 38px; height: 34px; }
+}
