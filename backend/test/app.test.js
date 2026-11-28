@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
@@ -15,6 +15,7 @@ import { connect } from '../src/db/connection.js';
 import { indexes } from '../src/db/indexes.js';
 import { credentials, ttl } from '../src/services/core.js';
 import { demoPassword, seedDemo } from '../src/db/seed.js';
+import { verifierProfileFlow } from './helpers/verifier-profile-flow.js';
 
 let repl, client, db, server, origin, studentId, signer, nowOverride;
 const clock = () => nowOverride ?? Date.now();
@@ -68,6 +69,60 @@ after(async () => {
   if (db) await db.dropDatabase();
   if (client) await client.close();
   if (repl) await repl.stop();
+});
+
+test('admin summary uses full database counts, UTC boundaries, latest identities and role protection', async () => {
+  assert.equal((await request('/admin/summary')).status, 401);
+  assert.equal((await request('/admin/summary', { role: 'student' })).status, 403);
+  assert.equal((await request('/admin/summary', { role: 'verifier' })).status, 403);
+  const students = db.collection('students');
+  const logs = db.collection('verification_logs');
+  const date = new Date(clock()).toISOString().slice(0, 10);
+  const start = new Date(date + 'T00:00:00Z');
+  const end = new Date(start.getTime() + 86_400_000);
+  let studentIds = [], logIds = [];
+  try {
+    await students.updateOne({ _id: studentId }, { $set: { status: 'Suspended' } });
+    const empty = await request('/admin/summary', { role: 'admin' });
+    assert.equal(empty.status, 200);
+    assert.equal(empty.data.totalStudents, 1);
+    assert.equal(empty.data.activeStudents, 0);
+    assert.equal(empty.data.verificationAttemptsToday, 0);
+    assert.equal(empty.data.acceptedScansToday, 0);
+    assert.deepEqual(empty.data.latestAttempts, []);
+    const inserted = await students.insertMany(Array.from({ length: 35 }, (_, i) => ({
+      number: 'SUMMARY-' + i, name: 'Summary student', programme: 'Testing', status: i % 2 ? 'Active' : 'Graduated'
+    })));
+    studentIds = Object.values(inserted.insertedIds);
+    const entries = [
+      { at: new Date(start.getTime() - 1), outcome: 'accepted' },
+      ...Array.from({ length: 31 }, (_, i) => ({ at: new Date(start.getTime() + i), outcome: i % 2 ? 'invalid' : 'accepted', studentId })),
+      { at: new Date(end.getTime() - 1), outcome: 'expired' },
+      { at: end, outcome: 'accepted' }
+    ].map(value => ({ checkpoint: 'Summary checkpoint', verifier: 'verifier.demo', ...value }));
+    logIds = Object.values((await logs.insertMany(entries)).insertedIds);
+    const result = (await request('/admin/summary', { role: 'admin' })).data;
+    const today = { at: { $gte: start, $lt: end } };
+    assert.equal(result.totalStudents, await students.countDocuments({}));
+    assert.equal(result.totalStudents, 36);
+    assert.equal(result.activeStudents, await students.countDocuments({ status: 'Active' }));
+    assert.equal(result.activeStudents, 17);
+    assert.equal(result.verificationAttemptsToday, await logs.countDocuments(today));
+    assert.equal(result.verificationAttemptsToday, 32);
+    assert.equal(result.acceptedScansToday, 16);
+    assert.deepEqual(result.day, { date, timezone: 'UTC', from: start.toISOString(), to: end.toISOString() });
+    const filtered = (await request('/admin/logs?from=' + date + '&to=' + date, { role: 'admin' })).data;
+    assert.equal(Object.values(filtered.totals).reduce((sum, count) => sum + count, 0), result.verificationAttemptsToday);
+    assert.equal(filtered.totals.accepted, result.acceptedScansToday);
+    const latest = await logs.find({}).sort({ at: -1, _id: -1 }).limit(6).toArray();
+    assert.deepEqual(result.latestAttempts.map(item => item._id), latest.map(item => String(item._id)));
+    assert.equal(result.latestAttempts[0].number, undefined);
+    assert.equal(result.latestAttempts[2].number, 'DEMO-USTED-001');
+  } finally {
+    await students.deleteMany({ _id: { $in: studentIds } });
+    await logs.deleteMany({ _id: { $in: logIds } });
+    await students.updateOne({ _id: studentId }, { $set: { status: 'Active' } });
+  }
 });
 
 test('connected path: student QR image → verification → administrator audit', async () => {
@@ -216,6 +271,226 @@ test('warm verification turnaround benchmark', async context => {
     p95Ms: samples[Math.ceil(samples.length * .95) - 1].toFixed(2), maxMs: samples.at(-1).toFixed(2) }));
   assert.ok(mean < 1000);
 });
+
+test('student metadata server validation and legacy profile compatibility', async () => {
+  const base = { number: 'FIELDS-API', name: 'Synthetic Test', programme: 'Education', status: 'Active' };
+  const invalid = [
+    { hall: 'Other' }, { validityStartYear: '2025', validityEndYear: '2024' },
+    { validityStartYear: '25', validityEndYear: '2027' }, { validityStartYear: '2024.0', validityEndYear: '2027' },
+    { validityStartYear: '2024', validityEndYear: '' }, { validityStartYear: '', validityEndYear: '2027' },
+    { validityStartYear: 'abcd', validityEndYear: '2027' }, { validityStartYear: '2024', validityEndYear: { $gt: 1 } }
+  ];
+  for (const fields of invalid) assert.equal((await request('/admin/students', { role: 'admin', body: { ...base, ...fields } })).status, 400);
+  assert.equal(await db.collection('students').countDocuments({ number: base.number }), 0);
+  const old = (await request('/student/card', { role: 'student' })).data;
+  for (const key of ['hall', 'campus', 'nationality', 'validityStartYear', 'validityEndYear']) assert.equal(old[key], null);
+  const created = await request('/admin/students', { role: 'admin', body: { ...base, hall: 'Autonomy', campus: 'Kumasi', nationality: 'Ghanaian', validityStartYear: '2025', validityEndYear: '2025' } });
+  assert.equal(created.status, 201);
+  try {
+    const updated = await request('/admin/students/' + created.data.id, { role: 'admin', method: 'PATCH', body: base });
+    assert.equal(updated.status, 204);
+    const saved = await db.collection('students').findOne({ number: base.number });
+    assert.equal(saved.hall, 'Autonomy');
+    assert.equal(saved.validityStartYear, '2025');
+    assert.equal(saved.validityEndYear, '2025');
+    assert.equal(saved.campus, 'Kumasi');
+    assert.equal(saved.nationality, 'Ghanaian');
+  } finally { await db.collection('students').deleteOne({ number: base.number }); }
+});
+
+test('admin form creates and edits card fields visible to the signed-in student at phone widths',
+  { skip: process.env.BROWSER_TEST !== '1' }, async () => {
+    const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+    let createdId, accountId;
+    try {
+      const adminContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+      await adminContext.addCookies([{ name: 'usted', value: cookies.admin.split('=')[1], url: origin }]);
+      const adminPage = await adminContext.newPage();
+      adminPage.setDefaultTimeout(10_000);
+      await adminPage.goto(origin);
+      await adminPage.getByRole('button', { name: 'Add student', exact: true }).click();
+      const form = adminPage.locator('form').filter({ has: adminPage.getByRole('heading', { name: 'Add student', exact: true }) });
+      assert.deepEqual(await form.getByLabel('Hall', { exact: true }).locator('option').allTextContents(), ['Opoku Ware', 'Atwima', 'Autonomy']);
+      assert.equal(await form.getByLabel('Hall', { exact: true }).inputValue(), '');
+      assert.equal(await form.getByLabel('Campus', { exact: true }).inputValue(), 'Kumasi');
+      assert.equal(await form.getByLabel('Nationality', { exact: true }).inputValue(), 'Ghanaian');
+      assert.equal(await form.getByLabel('Start year', { exact: true }).inputValue(), '');
+      await form.getByLabel('Student number', { exact: true }).fill('FORM-FIELDS-001');
+      await form.getByLabel('Full name').fill('Synthetic Student With A Long Name For Responsive Card Checks');
+      const programme = 'Bachelor of Science in Information Technology Education and Entrepreneurial Development';
+      await form.getByLabel('Programme or department').fill(programme);
+      await form.getByLabel('Hall', { exact: true }).selectOption('Opoku Ware');
+      await form.getByLabel('Start year', { exact: true }).fill('2021');
+      await form.getByLabel('End year', { exact: true }).fill('2025');
+      const createResponse = adminPage.waitForResponse(r => r.url().endsWith('/api/admin/students') && r.request().method() === 'POST');
+      await form.getByRole('button', { name: 'Save student', exact: true }).click();
+      const response = await createResponse;
+      assert.equal(response.status(), 201);
+      createdId = (await response.json()).id;
+      const saved = await db.collection('students').findOne({ number: 'FORM-FIELDS-001' });
+      assert.equal(saved.hall, 'Opoku Ware');
+      assert.equal(saved.campus, 'Kumasi');
+      assert.equal(saved.nationality, 'Ghanaian');
+      assert.equal(saved.validityStartYear, '2021');
+      assert.equal(saved.validityEndYear, '2025');
+      const createdAccount = await request('/admin/accounts', { role: 'admin', body: { username: 'fields.student', role: 'student', studentId: createdId, password: demoPassword, enabled: true } });
+      assert.equal(createdAccount.status, 201);
+      accountId = createdAccount.data.id;
+      const studentContext = await browser.newContext({ viewport: { width: 375, height: 844 } });
+      const student = await studentContext.newPage();
+      student.setDefaultTimeout(10_000);
+      const errors = [];
+      student.on('pageerror', error => errors.push(error.message));
+      await student.goto(origin);
+      await student.getByLabel('Username').fill('fields.student');
+      await student.getByLabel('Password').fill(demoPassword);
+      await student.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await student.locator('#qr').waitFor({ state: 'visible' });
+      for (const value of ['Opoku Ware', 'Kumasi', 'Ghanaian', '2021\u20132025']) await student.getByText(value, { exact: true }).waitFor();
+      const row = adminPage.getByRole('row').filter({ hasText: 'FORM-FIELDS-001' });
+      await row.getByRole('button', { name: 'Edit', exact: true }).click();
+      const edit = adminPage.locator('form').filter({ has: adminPage.getByRole('heading', { name: 'Edit student', exact: true }) });
+      assert.equal(await edit.getByLabel('Hall', { exact: true }).inputValue(), 'Opoku Ware');
+      assert.equal(await edit.getByLabel('Campus', { exact: true }).inputValue(), 'Kumasi');
+      assert.equal(await edit.getByLabel('Nationality', { exact: true }).inputValue(), 'Ghanaian');
+      assert.equal(await edit.getByLabel('Start year', { exact: true }).inputValue(), '2021');
+      assert.equal(await edit.getByLabel('End year', { exact: true }).inputValue(), '2025');
+      await edit.getByLabel('Hall', { exact: true }).selectOption('Atwima');
+      await edit.getByLabel('End year', { exact: true }).fill('2020');
+      const badResponse = adminPage.waitForResponse(r => r.url().endsWith('/api/admin/students/' + createdId) && r.request().method() === 'PATCH');
+      await edit.getByRole('button', { name: 'Save student', exact: true }).click();
+      assert.equal((await badResponse).status(), 400);
+      await adminPage.getByText('End year must be the same as or later than Start year.', { exact: true }).waitFor();
+      await edit.getByLabel('End year', { exact: true }).fill('2026');
+      const updateResponse = adminPage.waitForResponse(r => r.url().endsWith('/api/admin/students/' + createdId) && r.request().method() === 'PATCH');
+      await edit.getByRole('button', { name: 'Save student', exact: true }).click();
+      assert.equal((await updateResponse).status(), 204);
+      await student.reload();
+      await student.getByText('Atwima', { exact: true }).waitFor();
+      await student.getByText('2021\u20132026', { exact: true }).waitFor();
+      for (const width of [320, 375, 1440]) {
+        await student.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+        const info = await student.locator('.student-card-info').boundingBox();
+        const photo = await student.locator('.student-photo-area').boundingBox();
+        assert.ok(info.x + info.width <= photo.x);
+        assert.ok(Math.abs(info.y - photo.y) < 2);
+        assert.equal(await student.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        assert.equal(await student.locator('.student-card-info dt').count(), 5);
+        await student.getByText(programme, { exact: true }).waitFor();
+        if (process.env.STUDENT_SCREENSHOT_DIR) {
+          mkdirSync(process.env.STUDENT_SCREENSHOT_DIR, { recursive: true });
+          await student.screenshot({ path: join(process.env.STUDENT_SCREENSHOT_DIR, 'saved-fields-' + width + '.png'), fullPage: true });
+        }
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+      if (accountId) await db.collection('accounts').deleteOne({ username: 'fields.student' });
+      if (createdId) await db.collection('students').deleteOne({ number: 'FORM-FIELDS-001' });
+    }
+  });
+
+test('accepted verifier profile reflects edits to the linked demo student in isolated sessions',
+  { skip: process.env.BROWSER_TEST !== '1' }, async () => {
+    const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+    try {
+      const result = await verifierProfileFlow(browser, origin, process.env.VERIFIER_SCREENSHOT_DIR);
+      assert.equal(result.studentId, String(studentId));
+      assert.equal(result.finalHall, 'Atwima');
+      const saved = await db.collection('students').findOne({ _id: studentId });
+      assert.equal(saved.hall, 'Atwima');
+      assert.equal(saved.validityStartYear, '2025');
+      assert.equal(saved.validityEndYear, '2028');
+      const log = await db.collection('verification_logs').findOne({ studentId, outcome: 'accepted' });
+      assert.ok(log);
+    } finally {
+      await browser.close();
+      await db.collection('students').updateOne({ _id: studentId }, { $unset: { hall: '', campus: '', nationality: '', validityStartYear: '', validityEndYear: '' } });
+    }
+  });
+
+test('admin dashboard at desktop and phone widths: navigation, forms, totals and states',
+  { skip: process.env.BROWSER_TEST !== '1' }, async () => {
+    const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+    const directory = mkdtempSync(join(tmpdir(), 'usted-dashboard-'));
+    try {
+      for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
+        const context = await browser.newContext({ viewport });
+        await context.addCookies([{ name: 'usted', value: cookies.admin.split('=')[1], url: origin }]);
+        const page = await context.newPage();
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.goto(origin);
+        await page.locator('.summary-number').first().getByText(String(await db.collection('students').countDocuments({})), { exact: true }).waitFor();
+        assert.equal(await page.locator('[data-tab=overview]').getAttribute('aria-current'), 'page');
+        const actual = (await request('/admin/summary', { role: 'admin' })).data;
+        assert.deepEqual(await page.locator('.summary-number').allTextContents(),
+          [actual.totalStudents, actual.activeStudents, actual.verificationAttemptsToday, actual.acceptedScansToday].map(String));
+        assert.match(await page.locator('.time-basis').textContent(), /UTC/);
+        assert.ok(await page.locator('.outcome-accepted').count());
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('#admin *')].filter(el => el.getBoundingClientRect().right > innerWidth).map(el => [el.tagName, el.className, el.getBoundingClientRect().width]).slice(0, 15))));
+        const fixedHeader = await page.locator('body > header').boundingBox();
+        const fixedSidebar = await page.locator('.admin-sidebar').boundingBox();
+        assert.equal(await page.getByText('Admin online', { exact: true }).isVisible(), true);
+        if (viewport.width > 760) assert.ok(Math.abs(fixedSidebar.y + fixedSidebar.height - viewport.height) < 2);
+        const nav = await page.locator('.admin-nav').boundingBox();
+        const workspace = await page.locator('.admin-workspace').boundingBox();
+        if (viewport.width > 760) assert.ok(nav.x < workspace.x);
+        else assert.ok(nav.y < workspace.y);
+        await page.screenshot({ path: join(directory, 'overview-' + viewport.width + '.png'), fullPage: true });
+        await page.getByRole('button', { name: 'Add student', exact: true }).click();
+        await page.getByRole('heading', { name: 'Add student', exact: true }).waitFor();
+        assert.equal(await page.getByLabel('Student number', { exact: true }).isVisible(), true);
+        await page.locator('.admin-workspace').evaluate(element => { element.scrollTop = element.scrollHeight; });
+        assert.deepEqual(await page.locator('body > header').boundingBox(), fixedHeader);
+        assert.deepEqual(await page.locator('.admin-sidebar').boundingBox(), fixedSidebar);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollTop), 0);
+        await page.locator('[data-tab=overview]').click();
+        await page.getByRole('button', { name: 'Import CSV', exact: true }).click();
+        await page.getByLabel('Student CSV file').waitFor();
+        await page.locator('[data-tab=accounts]').click();
+        await page.getByRole('button', { name: 'Create account', exact: true }).click();
+        await page.getByRole('heading', { name: 'Create account', exact: true }).waitFor();
+        await page.locator('[data-tab=overview]').click();
+        await page.getByRole('button', { name: 'View all logs', exact: true }).click();
+        await page.getByLabel('From date (UTC)').fill(new Date().toISOString().slice(0, 10));
+        const filtered = page.waitForResponse(response => response.url().includes('/api/admin/logs?from='));
+        await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
+        assert.equal((await filtered).status(), 200);
+        // Simulate a slow/failing response, then retry with a genuinely empty result.
+        await page.route('**/api/admin/summary', route => route.fulfill({ status: 503, json: { error: 'Dashboard temporarily unavailable.' } }));
+        await page.locator('[data-tab=overview]').click();
+        await page.getByText('Dashboard temporarily unavailable.', { exact: true }).waitFor();
+        await page.unroute('**/api/admin/summary');
+        await page.route('**/api/admin/summary', route => route.fulfill({ json: {
+          totalStudents: 0, activeStudents: 0, verificationAttemptsToday: 0, acceptedScansToday: 0,
+          day: actual.day, latestAttempts: []
+        } }));
+        await page.getByRole('button', { name: 'Retry dashboard', exact: true }).click();
+        await page.getByText('No verification attempts yet.', { exact: true }).waitFor();
+        assert.deepEqual(await page.locator('.summary-number').allTextContents(), ['0', '0', '0', '0']);
+        await page.unroute('**/api/admin/summary');
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        let received;
+        const started = new Promise(resolve => { received = resolve; });
+        await page.route('**/api/admin/summary', async route => { received(); await gate; await route.fulfill({ json: actual }); });
+        await page.locator('[data-tab=overview]').click();
+        await started;
+        await page.getByText('Loading dashboard...', { exact: true }).waitFor();
+        await page.locator('[data-tab=students]').click();
+        release();
+        await page.getByRole('button', { name: 'Add student', exact: true }).waitFor();
+        assert.equal(await page.locator('#admin-title').textContent(), 'Students');
+        assert.equal(await page.locator('.summary-grid').count(), 0);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    } finally {
+      await browser.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 
 test('Chromium mobile layout and virtual-camera verification through all three interfaces',
   { skip: process.env.BROWSER_TEST !== '1' }, async () => {

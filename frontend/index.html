@@ -3,56 +3,107 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#102b2a">
+  <meta name="theme-color" content="#8b003b">
   <title>USTED Digital ID</title>
+  <link rel="icon" type="image/png" href="/assets/aamusted%20logo%20png.png">
+  <link rel="apple-touch-icon" href="/assets/aamusted%20logo%20png.png">
   <link rel="stylesheet" href="/styles/style.css">
   <script src="/vendor/jsqr.js" defer></script>
   <script type="module" src="/js/main.js"></script>
 </head>
 <body>
-  <header><div class="bar"><a href="/" class="brand"><span class="mark" aria-hidden="true">U</span><span>USTED <span class="brand-light">Digital ID</span></span></a><button id="logout" class="outline" hidden>Sign out</button></div></header>
+  <header><div class="bar"><a href="/" class="brand"><img class="mark" src="/assets/aamusted%20logo%20png.png" alt="AAMUSTED logo" width="54" height="54"><span>USTED <span class="brand-light">Digital ID</span></span></a><button id="logout" class="outline" hidden>Sign out</button></div></header>
   <main id="main">
     <p id="message" role="status" hidden></p>
-    <section id="login" class="narrow" hidden>
-      <div class="intro"><h1>Campus identity</h1><p>University of Skills Training and Entrepreneurial Development</p></div>
-      <form id="login-form" class="panel stack">
-        <h2>Sign in</h2>
-        <label>Username<input name="username" required maxlength="100" autocomplete="username" autocapitalize="none"></label>
-        <label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
-        <button>Sign in</button>
-      </form>
-    </section>
-    <section id="student" class="narrow" hidden>
-      <div class="intro"><h1>My digital ID</h1><p>Present the QR code to an authorised staff member.</p></div>
-      <article class="panel stack">
-        <div id="student-details" class="identity"></div>
-        <div id="credential" class="qr-area">
-          <img id="qr" width="320" height="320" alt="Scannable student ID credential" hidden>
-          <p id="countdown" role="timer"></p>
-          <button id="retry-qr" class="secondary" hidden>Try again</button>
+    <section id="login" class="login-layout" aria-labelledby="login-heading" hidden>
+      <div class="campus-story">
+        <div class="campus-copy">
+          <p class="eyebrow">AAMUSTED &middot; DIGITAL IDENTITY</p>
+          <h1 id="login-heading">Your campus.<br>Your community.<br><span>Your identity.</span></h1>
+          <p>One digital ID. A world of possibilities.<br>Stay connected to the campus you call home.</p>
         </div>
-      </article>
+        <figure class="campus-photo">
+          <img src="/assets/ghana-campus-students.webp" alt="Ghanaian university students walking together on a leafy campus" width="1400" height="788" fetchpriority="high">
+          <figcaption><span class="campus-caption-title">Built for campus life.</span><span>Learning together. Moving forward.</span></figcaption>
+        </figure>
+      </div>
+      <div class="login-welcome">
+        <div class="login-heading">
+          <img class="login-crest" src="/assets/aamusted%20logo%20png.png" alt="AAMUSTED" width="86" height="74">
+          <p class="eyebrow">YOUR CAMPUS, CONNECTED</p>
+          <h2>Welcome back.</h2>
+          <p>Sign in to access your digital campus identity.</p>
+        </div>
+        <form id="login-form" class="login-form stack">
+          <label>Username<input name="username" required maxlength="100" autocomplete="username" autocapitalize="none" placeholder="Enter your username"></label>
+          <label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password" placeholder="Enter your password"></label>
+          <button>Sign in</button>
+        </form>
+        <div class="login-assurance">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6Z"/><path d="m8 12 3 3 5-6"/></svg>
+          <p><strong>Your identity, protected.</strong><span>Secure access for students and authorised staff.</span></p>
+        </div>
+        <p class="login-help">Need help signing in? Contact your campus administrator.</p>
+      </div>
+      <footer class="login-footer"><span>University of Skills Training and Entrepreneurial Development</span><span>Skills. Innovation. Enterprise.</span></footer>
+    </section>
+    <section id="student" class="student-portal" aria-labelledby="student-heading" hidden>
+      <div class="intro student-portal-heading"><div><p class="eyebrow">YOUR CAMPUS IDENTITY</p><h1 id="student-heading">My digital ID</h1><p>Your student identity, ready when you need it.</p></div><div id="student-enrolment" class="student-enrolment" aria-live="polite" hidden></div></div>
+      <div class="student-id-layout">
+        <article class="digital-id" aria-label="Student identification card">
+          <div class="digital-id-brand"><img src="/assets/aamusted%20logo%20png.png" alt="AAMUSTED logo" width="88" height="78"><p class="university-name">Akenten Appiah-Menka University of Skills Training and Entrepreneurial Development</p></div>
+          <p class="student-id-strip">Student Identity Card</p>
+          <div id="student-details" class="student-card-details" aria-live="polite"></div>
+        </article>
+        <section id="credential" class="student-credential" aria-labelledby="qr-instruction">
+          <h2 id="qr-instruction">Show this code to a verifier.</h2>
+          <p class="qr-description">Keep this screen open while your ID is checked.</p>
+          <div class="qr-white-space"><img id="qr" width="320" height="320" alt="Scannable student ID credential" hidden><div id="qr-placeholder" role="status">Loading your digital ID...</div></div>
+          <div class="expiry-display">
+            <div id="expiry-ring" class="expiry-ring" hidden><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="ring-track" cx="32" cy="32" r="27"/><circle id="expiry-progress" class="ring-progress" cx="32" cy="32" r="27" pathLength="30" stroke-dasharray="30" stroke-dashoffset="0"/></svg><span aria-hidden="true"><strong id="remaining-seconds">30</strong><small>sec</small></span></div>
+            <p id="countdown" role="timer" aria-live="off"></p>
+          </div>
+          <button id="retry-qr" hidden>Try again</button>
+          <p class="credential-note">Codes are valid for 30 seconds and refresh automatically.</p>
+        </section>
+      </div>
     </section>
     <section id="verifier" class="narrow" hidden>
-      <div class="intro"><h1>Verify a student ID</h1><p>Check the result and compare the photo with the presenter.</p></div>
-      <div class="panel stack">
-        <label>Checkpoint<select id="checkpoint"></select></label>
-        <div id="viewfinder" hidden><video id="video" playsinline muted aria-label="Camera preview"></video></div>
-        <div class="actions">
+      <div class="intro verifier-intro"><p class="eyebrow">CAMPUS VERIFICATION</p><h1>Verify a student ID</h1><p>Scan the code, then compare the photograph with the student.</p></div>
+      <div class="panel stack verifier-panel">
+        <div class="checkpoint-bar"><label>Checkpoint<select id="checkpoint"></select></label><p>All scans are recorded at the selected checkpoint.</p></div>
+        <div class="camera-stage">
+          <div id="camera-idle" class="camera-idle"><span class="idle-qr" aria-hidden="true">&#9638;</span><h2>Ready to verify</h2><p>Ask the student to open their digital ID.<br>Start your camera to scan their QR code.</p></div>
+          <div id="viewfinder" hidden><video id="video" playsinline muted aria-label="Camera preview"></video><div class="qr-guide" aria-hidden="true"><span></span></div><span class="camera-guide-label" aria-hidden="true">Position QR code inside the frame</span></div>
+        </div>
+        <div class="actions camera-actions">
           <button id="start-camera">Start camera</button>
-          <button id="stop-camera" class="secondary" hidden>Stop camera</button>
+          <button id="stop-camera" hidden>Stop camera</button>
           <button id="torch" class="secondary" aria-pressed="false" hidden>Turn on torch</button>
         </div>
         <p id="scan-status" role="status"></p>
-        <div id="scan-result" aria-live="polite" hidden></div>
+        <div id="scan-result" aria-live="polite" aria-atomic="true" hidden></div>
+        <button id="scan-next" hidden>Scan next student</button>
+        <p class="verifier-note">Only grant entry after checking the result and comparing the student photograph.</p>
       </div>
     </section>
     <section id="admin" hidden>
-      <div class="intro"><h1>Administration</h1><p>Manage student records, staff access and verification activity.</p></div>
-      <nav aria-label="Administration" class="actions tabs">
-        <button data-tab="students">Students</button><button data-tab="accounts">Accounts</button><button data-tab="logs">Verification logs</button>
-      </nav>
-      <div id="admin-content"></div>
+      <div class="admin-shell">
+        <aside class="admin-sidebar">
+          <div class="admin-brand"><p class="eyebrow">USTED DIGITAL ID</p><h1>Administration</h1><p>Campus management</p></div>
+          <nav aria-label="Administration" class="admin-nav">
+            <button data-tab="overview" aria-controls="admin-content">Overview</button>
+            <button data-tab="students" aria-controls="admin-content">Students</button>
+            <button data-tab="accounts" aria-controls="admin-content">Accounts</button>
+            <button data-tab="logs" aria-controls="admin-content">Verification logs</button>
+          </nav>
+          <div class="admin-sidebar-footer"><p class="admin-sidebar-note">Student identity &amp; verification</p><p class="admin-online">Admin online</p></div>
+        </aside>
+        <div class="admin-workspace">
+          <div class="admin-page-heading"><p class="eyebrow">ADMIN WORKSPACE</p><h2 id="admin-title">Overview</h2><p id="admin-description">A clear view of your campus identity activity.</p></div>
+          <div id="admin-content" aria-labelledby="admin-title"></div>
+        </div>
+      </div>
     </section>
   </main>
 </body>

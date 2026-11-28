@@ -11,6 +11,7 @@ function input(label, name, { type = 'text', value = '', choices, required = fal
   const wrapper = node('label', label, type === 'checkbox' ? 'check' : '');
   const control = node(choices ? 'select' : 'input');
   control.name = name;
+  control.setAttribute('aria-label', label);
   if (choices) {
     for (const choice of choices) control.add(new Option(choice.label ?? choice, choice.value ?? choice));
   } else {
@@ -53,6 +54,9 @@ function table(headers, rows) {
     cell.colSpan = headers.length;
     cell.textContent = 'No matching records.';
   }
+  wrapper.tabIndex = 0;
+  wrapper.setAttribute('role', 'region');
+  wrapper.setAttribute('aria-label', headers.join(', ') + ' table');
   wrapper.append(grid);
   return wrapper;
 }
@@ -67,7 +71,7 @@ function fileData(file) {
 
 export function admin(content, api, errorText, notice) {
   const tabs = [...document.querySelectorAll('[data-tab]')];
-  let section = 'students', closed = false, generation = 0, currentPage = 1, filters = {};
+  let section = 'overview', closed = false, generation = 0, currentPage = 1, filters = {};
   function submit(form, callback) {
     form.onsubmit = async event => {
       event.preventDefault();
@@ -88,6 +92,14 @@ export function admin(content, api, errorText, notice) {
     const form = node('form', '', 'panel stack');
     const file = input('Photograph', 'photo', { type: 'file' });
     file.lastChild.accept = 'image/jpeg,image/png,image/webp';
+    const yearInputs = ['Start year', 'End year'].map((label, index) => {
+      const key = index === 0 ? 'validityStartYear' : 'validityEndYear';
+      const item = input(label, key, { value: record?.[key] ?? '' });
+      item.lastChild.inputMode = 'numeric';
+      item.lastChild.pattern = '[1-9][0-9]{3}';
+      item.lastChild.maxLength = 4;
+      return item;
+    });
     let target = record?.id;
     form.append(node('h2', record ? 'Edit student' : 'Add student'));
     if (record?.hasPhoto) {
@@ -100,6 +112,11 @@ export function admin(content, api, errorText, notice) {
       input('Full name', 'name', { value: record?.name, required: true }),
       input('Programme or department', 'programme', { value: record?.programme, required: true }),
       input('Enrolment status', 'status', { value: record?.status ?? 'Active', choices: statuses }),
+      input('Hall', 'hall', { value: record?.hall ?? '', choices: ['Opoku Ware', 'Atwima', 'Autonomy'] }),
+      input('Campus', 'campus', { value: record ? record.campus ?? '' : 'Kumasi' }),
+      input('Nationality', 'nationality', { value: record ? record.nationality ?? '' : 'Ghanaian' }),
+      node('h3', 'Card validity'), ...yearInputs,
+      node('p', 'Choose a hall and enter both validity years when available. Blank values stay unspecified. Card validity is separate from the 30-second QR code.', 'summary-detail'),
       file, button('Save student'));
     submit(form, async ({ photo, ...body }) => {
       if (photo.size > 2 * 1024 * 1024) throw Object.assign(new Error('Choose a photograph under 2 MB.'), { status: 400 });
@@ -179,18 +196,83 @@ export function admin(content, api, errorText, notice) {
         choices: [{ value: '', label: 'All outcomes' }, ...outcomes.map(value => ({ value, label: value.replaceAll('_', ' ') }))] })
     ];
   }
-  function selectTab(next) {
+  function outcomeLabel(value) {
+    return node('span', value.replaceAll('_', ' '), 'outcome ' + (value === 'accepted' ? 'outcome-accepted' : 'outcome-denied'));
+  }
+  function logRows(records) {
+    return records.map(record => [new Date(record.at).toISOString().replace('T', ' ').slice(0, 23),
+      record.checkpoint, record.verifier, outcomeLabel(record.outcome), record.number]);
+  }
+  async function overview() {
+    const revision = generation;
+    const wrapper = node('div', '', 'stack overview');
+    const status = node('div', '', 'dashboard-state');
+    status.setAttribute('role', 'status');
+    const cards = node('div', '', 'summary-grid');
+    const metrics = [
+      ['totalStudents', 'Total students', 'All student records'],
+      ['activeStudents', 'Active students', 'Currently enrolled as Active'],
+      ['verificationAttemptsToday', 'Verification attempts today', 'All scan outcomes'],
+      ['acceptedScansToday', 'Accepted scans today', 'Successful verifications']
+    ];
+    for (const [, label, detail] of metrics) {
+      const card = node('article', '', 'summary-card');
+      card.append(node('h3', label), node('p', '\u2014', 'summary-number'), node('p', detail, 'summary-detail'));
+      cards.append(card);
+    }
+    const actions = node('section', '', 'panel stack');
+    const actionButtons = node('div', '', 'actions quick-actions');
+    actionButtons.append(button('Add student', () => selectTab('students', 'add')),
+      button('Import CSV', () => selectTab('students', 'import')), button('View logs', () => selectTab('logs')));
+    actions.append(node('h3', 'Quick actions'), actionButtons);
+    const recent = node('section', '', 'panel stack');
+    const heading = node('div', '', 'section-heading');
+    heading.append(node('h3', 'Latest verification attempts'), button('View all logs', () => selectTab('logs')));
+    const attempts = node('div');
+    const basis = node('p', '', 'time-basis');
+    recent.append(heading, node('p', 'The six most recent attempts across all dates. Timestamps are in UTC.', 'summary-detail'), attempts);
+    wrapper.append(basis, status, cards, actions, recent);
+    content.replaceChildren(wrapper);
+    async function load() {
+      status.replaceChildren(node('p', 'Loading dashboard...'));
+      wrapper.setAttribute('aria-busy', 'true');
+      try {
+        const data = await api('/admin/summary');
+        if (closed || revision !== generation) return;
+        metrics.forEach(([key], index) => { cards.children[index].querySelector('.summary-number').textContent = String(data[key]); });
+        basis.textContent = 'Today: ' + data.day.date + ' (UTC, 00:00 inclusive to the next 00:00 exclusive). Student totals include all records.';
+        attempts.replaceChildren(table(['Time (UTC)', 'Checkpoint', 'Verifier', 'Outcome', 'Student number'], logRows(data.latestAttempts)));
+        if (!data.latestAttempts.length) attempts.querySelector('td').textContent = 'No verification attempts yet.';
+        status.replaceChildren();
+      } catch (error) {
+        if (closed || revision !== generation) return;
+        status.replaceChildren(node('p', errorText(error)), button('Retry dashboard', () => void load()));
+        status.setAttribute('role', 'alert');
+      } finally {
+        if (!closed && revision === generation) wrapper.setAttribute('aria-busy', 'false');
+      }
+    }
+    void load();
+  }
+  function selectTab(next, action) {
     section = next;
     currentPage = 1;
     filters = {};
     for (const item of tabs) {
       item.setAttribute('aria-pressed', String(item.dataset.tab === next));
       item.classList.toggle('secondary', item.dataset.tab !== next);
+      if (item.dataset.tab === next) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
     }
-    build();
+    build(action);
   }
-  function build() {
+  function build(action) {
+    ++generation;
     notice('');
+    const titles = { overview: ['Overview', 'A clear view of your campus identity activity.'], students: ['Students', 'Manage student profiles, photographs and CSV imports.'], accounts: ['Accounts', 'Manage sign-in access for students and staff.'], logs: ['Verification logs', 'Review verification activity and filter by UTC date.'] };
+    document.getElementById('admin-title').textContent = titles[section][0];
+    document.getElementById('admin-description').textContent = titles[section][1];
+    if (section === 'overview') { void overview(); return; }
     const search = node('form', '', 'filters');
     search.append(...(section === 'logs' ? logFilters() :
       [input(section === 'students' ? 'Search by name, number or programme' : 'Search by username', 'q')]),
@@ -204,7 +286,7 @@ export function admin(content, api, errorText, notice) {
     forms.append(editor, importer);
     if (section === 'students') {
       toolbar.append(button('Add student', () => edit(profileForm(null, saved))),
-        button('Batch import', () => { importer.replaceChildren(importForm(() => void load())); importer.scrollIntoView(); }));
+        button('Batch import', openImport));
     }
     if (section === 'accounts') toolbar.append(button('Create account', () => edit(accountForm(null, null, saved))));
     const panel = node('div', '', 'panel stack');
@@ -213,6 +295,11 @@ export function admin(content, api, errorText, notice) {
     wrapper.append(panel, forms);
     content.replaceChildren(wrapper);
 
+    function openImport() {
+      importer.replaceChildren(importForm(() => void load()));
+      importer.scrollIntoView({ block: 'nearest' });
+      importer.querySelector('input')?.focus();
+    }
     function edit(form) {
       editor.replaceChildren(form);
       editor.scrollIntoView();
@@ -247,9 +334,7 @@ export function admin(content, api, errorText, notice) {
           const total = Object.values(data.totals).reduce((sum, count) => sum + count, 0);
           const overview = Object.entries(data.totals).map(([outcome, count]) => outcome.replaceAll('_', ' ') + ' ' + count);
           list.append(node('p', total + ' matching attempts' + (overview.length ? ' · ' + overview.join(' · ') : '')));
-          list.append(table(['Time (UTC)', 'Checkpoint', 'Verifier', 'Outcome', 'Student number'], data.items.map(record =>
-            [new Date(record.at).toISOString().replace('T', ' ').slice(0, 23), record.checkpoint, record.verifier,
-              record.outcome.replaceAll('_', ' '), record.number])));
+          list.append(table(['Time (UTC)', 'Checkpoint', 'Verifier', 'Outcome', 'Student number'], logRows(data.items)));
         }
         const navigation = node('div', '', 'actions');
         const previous = button('Previous', () => { currentPage--; void load(); });
@@ -268,11 +353,15 @@ export function admin(content, api, errorText, notice) {
       await load();
     });
     void load();
+    if (action === 'add') edit(profileForm(null, saved));
+    if (action === 'import') openImport();
   }
   for (const item of tabs) item.onclick = () => selectTab(item.dataset.tab);
-  selectTab('students');
+  selectTab('overview');
   return () => {
     closed = true;
+    ++generation;
+    for (const item of tabs) item.onclick = null;
     content.replaceChildren();
   };
 }

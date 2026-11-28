@@ -35,7 +35,9 @@ export function field(value, name, max, minimum = 1) {
 
 export function card(student) {
   const { _id, number, name, programme, status, photo } = student;
-  return { id: _id, number, name, programme, status, hasPhoto: Boolean(photo) };
+  return { id: _id, number, name, programme, status, hasPhoto: Boolean(photo),
+    hall: student.hall ?? null, campus: student.campus ?? null, nationality: student.nationality ?? null,
+    validityStartYear: student.validityStartYear ?? null, validityEndYear: student.validityEndYear ?? null };
 }
 
 export function credentials(privateKey, publicKey, clock = Date.now) {

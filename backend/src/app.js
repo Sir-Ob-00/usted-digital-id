@@ -21,6 +21,9 @@ import { verificationService } from './services/verification.js';
 import { adminStudentsService } from './services/admin-students.js';
 import { accountsService } from './services/accounts.js';
 import { logsService } from './services/logs.js';
+import { summaryService } from './services/summary.js';
+import { controllers as summaryControllers } from './controllers/summary.js';
+import { routes as summaryRoutes } from './routes/summary.js';
 
 export function application({ db, client, privateKey, publicKey, origin, checkpoints, secure = false, trustProxy = 0, clock = Date.now }) {
   const app = express();
@@ -54,6 +57,7 @@ export function application({ db, client, privateKey, publicKey, origin, checkpo
   app.use('/api/verifier', verificationRoutes(verificationControllers(verificationService(context)), requireRole));
   const admin = Router();
   admin.use(requireRole('admin'), express.json({ limit: '3mb' }));
+  admin.use(summaryRoutes(summaryControllers(summaryService(context))));
   admin.use(adminStudentsRoutes(adminStudentsControllers(adminStudentsService(context)), requireRole));
   admin.use(accountsRoutes(accountsControllers(accountsService(context)), requireRole));
   admin.use(logsRoutes(logsControllers(logsService(context)), requireRole));

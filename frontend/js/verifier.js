@@ -6,12 +6,15 @@ export function verifier() {
   const start = $('start-camera');
   const stopButton = $('stop-camera');
   const torch = $('torch');
+  const next = $('scan-next');
+  const idle = $('camera-idle');
+  const stage = idle.parentElement;
   const status = $('scan-status');
   const checkpoint = $('checkpoint');
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d', { willReadFrequently: true });
   let stream, generation = 0, frame, torchOn = false, closed = false, clearResult;
-  let torchTrack, torchPending = false;
+  let torchTrack, torchPending = false, phase = 'idle';
 
   function resetTorch() {
     torchTrack = undefined;
@@ -46,16 +49,26 @@ export function verifier() {
   checkpoint.replaceChildren();
   start.disabled = true;
   result.hidden = true;
-  status.textContent = 'Loading checkpointsâ€¦';
+  next.hidden = true;
+  stopButton.hidden = true;
+  start.hidden = false;
+  idle.hidden = false;
+  checkpoint.disabled = true;
+  status.textContent = 'Loading checkpoints...';
   api('/verifier/checkpoints').then(values => {
     if (closed) return;
     for (const value of values) checkpoint.add(new Option(value, value));
     start.disabled = !values.length;
+    checkpoint.disabled = !values.length;
     status.textContent = values.length ? '' : 'No checkpoints are configured.';
   }).catch(error => { if (!closed) status.textContent = errorText(error); });
 
   function stopCamera() {
     generation++;
+    phase = 'idle';
+    checkpoint.disabled = !checkpoint.options.length;
+    idle.hidden = false;
+    stage.hidden = false;
     cancelAnimationFrame(frame);
     stream?.getTracks().forEach(track => track.stop());
     stream = undefined;
@@ -66,33 +79,60 @@ export function verifier() {
     start.hidden = false;
   }
   async function verify(token) {
+    if (phase !== 'scanning' || closed) return;
+    const selectedCheckpoint = checkpoint.value;
     stopCamera();
+    phase = 'verifying';
+    stage.hidden = true;
+    checkpoint.disabled = true;
+    next.hidden = true;
+    next.disabled = true;
     start.disabled = true;
-    status.textContent = 'Checking credentialâ€¦';
+    status.textContent = 'Checking credential...';
     try {
-      const data = await api('/verifier/scan', { method: 'POST', body: { token, checkpoint: checkpoint.value } });
+      const data = await api('/verifier/scan', { method: 'POST', body: { token, checkpoint: selectedCheckpoint } });
       if (closed) return;
-      const labels = {
-        accepted: 'Access granted', expired: 'Expired code', invalid: 'Invalid token',
-        already_used: 'Credential already used', inactive: 'Student account inactive', suspended: 'Account suspended'
+      const outcomes = {
+        accepted: ['Access granted', 'Compare the photograph and details below with the student before granting entry.'],
+        expired: ['Expired code', 'This QR code has expired. Ask the student to display a fresh code.'],
+        invalid: ['Invalid token', 'This code could not be verified. Ask for a valid digital student ID.'],
+        already_used: ['Already used', 'This code has already been scanned. Ask the student for a fresh code.'],
+        inactive: ['Student account inactive', 'The student is not currently active. Do not grant entry using this code.'],
+        suspended: ['Account suspended', 'The student record is suspended. Refer the student to the campus administrator.']
       };
+      const [title, message] = outcomes[data.outcome] ?? ['Unable to verify', 'Ask for a fresh code and try again.'];
       const heading = document.createElement('h2');
-      heading.textContent = labels[data.outcome];
-      result.replaceChildren(heading);
+      heading.textContent = title;
+      const description = document.createElement('p');
+      description.textContent = message;
+      const location = document.createElement('p');
+      location.className = 'result-checkpoint';
+      location.textContent = 'Checkpoint: ' + selectedCheckpoint;
+      result.replaceChildren(heading, description, location);
       result.className = data.outcome === 'accepted' ? 'accepted' : 'denied';
       result.hidden = false;
-      if (data.student) {
+      if (data.outcome === 'accepted' && data.student) {
         const details = document.createElement('div');
         details.className = 'identity';
-        identity(details, data.student, '/api/verifier/photo/' + data.attemptId);
+        identity(details, data.student, '/api/verifier/photo/' + encodeURIComponent(data.attemptId));
         result.append(details);
       }
-      clearResult = setTimeout(() => { result.replaceChildren(); result.hidden = true; }, 60_000);
+      clearResult = setTimeout(() => {
+        result.replaceChildren(); result.hidden = true;
+        status.textContent = 'Previous result cleared for privacy. Ready for the next student.';
+      }, 60_000);
       status.textContent = '';
     } catch (error) {
       if (!closed) status.textContent = errorText(error) + ' Ask for a fresh code before scanning again.';
     } finally {
-      if (!closed) start.disabled = false;
+      if (!closed) {
+        phase = 'idle';
+        checkpoint.disabled = !checkpoint.options.length;
+        start.disabled = !checkpoint.options.length;
+        next.disabled = !checkpoint.options.length;
+        next.hidden = false;
+        (result.hidden ? status : result).scrollIntoView({ block: 'nearest' });
+      }
     }
   }
   function scan() {
@@ -111,11 +151,16 @@ export function verifier() {
     }
     frame = requestAnimationFrame(scan);
   }
-  start.onclick = async () => {
+  async function startCamera() {
+    if (closed || phase !== 'idle' || !checkpoint.value) return;
+    phase = 'starting';
+    stage.hidden = false;
+    checkpoint.disabled = true;
+    next.hidden = true;
     clearTimeout(clearResult);
     result.replaceChildren();
     result.hidden = true;
-    status.textContent = 'Requesting camera accessâ€¦';
+    status.textContent = 'Requesting camera access...';
     start.hidden = true;
     stopButton.hidden = false;
     const current = ++generation;
@@ -141,6 +186,8 @@ export function verifier() {
         stopCamera();
         status.textContent = 'Camera disconnected. Start it again to continue.';
       });
+      phase = 'scanning';
+      idle.hidden = true;
       status.textContent = 'Align the QR code inside the camera view.';
       scan();
     } catch (error) {
@@ -156,7 +203,9 @@ export function verifier() {
       };
       status.textContent = errors[error.name] ?? 'Could not start the camera. Try again.';
     }
-  };
+  }
+  start.onclick = startCamera;
+  next.onclick = startCamera;
   stopButton.onclick = () => { stopCamera(); status.textContent = 'Camera stopped.'; };
   torch.onclick = async () => {
     const track = torchTrack;
@@ -186,6 +235,8 @@ export function verifier() {
     closed = true;
     clearTimeout(clearResult);
     result.replaceChildren();
+    next.hidden = true;
+    start.onclick = next.onclick = stopButton.onclick = torch.onclick = null;
     stopCamera();
   };
 }

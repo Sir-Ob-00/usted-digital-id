@@ -36,10 +36,34 @@ Use a second display to present the QR to the verifier camera. A phone connectin
 
 ## Administration
 
-- **Students** supports searching, creation, updates, all four enrolment statuses and JPEG/PNG/WebP photo uploads up to 2 MB. The server converts valid photos to JPEG and strips metadata. The profile is saved before the photo upload. If the photo fails, the editor shows the failure and can retry on the same record.
+Administrators land on **Overview**. The sidebar (a compact navigation grid on phones) links to Students, Accounts and Verification logs. Quick actions open the existing Add student and CSV import forms directly.
+
+`GET /api/admin/summary` requires an enabled administrator session. It returns full database totals for all students and Active students, today's verification and acceptance counts, and the latest six attempts across all dates. Today runs from 00:00 UTC inclusive to the next 00:00 UTC exclusive, matching the log date filters. Unknown student numbers are shown as a dash. Counts are refreshed whenever Overview is opened; they are not limited by list pagination.
+
+- **Students** supports searching, creation, updates, Hall (Opoku Ware, Atwima or Autonomy), Campus, Nationality, card-validity Start year/End year, all four enrolment statuses and JPEG/PNG/WebP photo uploads up to 2 MB. The server converts valid photos to JPEG and strips metadata. The profile is saved before the photo upload. If the photo fails, the editor shows the failure and can retry on the same record.
 - **Batch import** takes UTF-8 CSV with headers `number,name,programme,status` in any order. The download in the dashboard provides a blank template. `demo/students.csv` is a worked example. Valid rows are saved independently, and the result lists the CSV line and reason for each failed row. Imports create profiles. Use **Create login** next to a student to provision their account.
 - **Accounts** supports local role assignment, enable/disable, password reset and a one-to-one student profile link. Updates revoke previous sessions. A signed-in administrator cannot demote or disable their own account.
 - **Verification logs** supports UTC dates, checkpoint name, verifier username, exact student number and outcome, with counts for the filtered results. The application exposes no update or deletion route for verification logs. Administrative changes also produce separate append-only events.
+
+## Student digital ID
+
+The read-only student card follows the physical card reference: approved crest at the top left, the full university name in burgundy, a dark green Student Identity Card strip and a pale blue background. Student details sit on the left and the protected portrait (or missing-photo fallback) stays in a rounded frame on the right at every width, including 320 pixels. Responsive clamp() sizes preserve readable text and allow long profiles to grow vertically. The white QR panel follows immediately below. The saved profile includes Hall, Campus, Nationality and a card-validity year range alongside name, student number, programme/department, status and photo. Missing metadata on older records is displayed as Not specified. The reference photograph is not included in app assets. The QR has a separate white scan area with additional clear space. Both the countdown ring and remaining-seconds text use the same server-issued expiry, server time and existing request-time compensation. The ring changes in discrete seconds and needs no animation, including with reduced motion enabled.
+
+Expired codes are hidden and their image source removed before requesting the next code. Temporary failures show a retry action and retry automatically after five seconds; inactive enrolment remains blocked and expired sessions return to sign-in. Signing and the 30-second validity remain server-controlled. Browser coverage includes 1440, 375 and 320 pixel viewport widths, long fields, missing/failed photos, countdown synchronization, automatic refresh, delayed/failed refresh without stale images, recovery, inactive status and session expiry.
+
+## Mobile verifier
+
+The verifier uses a full-width mobile preview with a visual QR alignment guide. Detection still reads the entire video frame. The selected checkpoint stays visible and is locked while the camera is starting, scanning or submitting an attempt. Start/Stop controls are large touch targets; the optional torch is shown only when the live track reports toggle support.
+
+Results use the API outcome with a heading and explanation. Accepted results show the existing student details and protected photo; rejected results never render student details. **Scan next student** clears the result and restarts with the same checkpoint. Startup and submission guards prevent repeated taps from creating duplicate requests. Results are cleared after 60 seconds, and the original verifier-specific photo access rules remain in force.
+
+Browser tests exercise a 390 x 844 phone viewport, every outcome, acceptance photos, rejected-result privacy, repeated scan-again taps, connection failures, supported/unsupported torch capabilities, failed toggles and camera/torch cleanup. The complete suite passed 20 tests with Chrome and a temporary MongoDB 8.2 replica set. Physical-phone HTTPS testing is still required for camera permission prompts, rear-camera selection, autofocus, real QR recognition at different distances and lighting, and actual torch hardware on supported Android/iOS browsers. Camera tests use simulated tracks and a canvas QR fixture.
+
+### Student profile metadata
+
+The existing create/update student endpoints persist `hall`, `campus`, `nationality`, `validityStartYear` and `validityEndYear` in MongoDB and expose them through the administrator list and signed-in student's card. New admin forms prefill only Campus (Kumasi) and Nationality (Ghanaian). Hall has exactly three choices and initially no selection; validity years remain blank. Editing loads saved values and leaves missing legacy values blank.
+
+Metadata is optional for backward compatibility. Unspecified stored fields are returned as null and shown as Not specified on the card. Omitted properties in an API update preserve existing values; explicit empty metadata values clear them. Both years must be absent/blank together or supplied as four-digit years from 1000 to 9999, with End year at least Start year. Card validity is a printed profile range, separate from QR expiry. No validity or hall is assigned automatically, and the existing four-column CSV format is unchanged. No database migration or new index is required.
 
 ## Design decisions
 
